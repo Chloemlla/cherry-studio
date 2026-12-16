@@ -721,6 +721,35 @@ required service tier.`
     }
   )
 
+  it.each([
+    [enUS, 'durable_database_failed', 'no such table: durable_metadata'],
+    [zhCN, 'durable_database_failed', 'no such table: durable_metadata'],
+    [enUS, 'durable_sqlite_failed', 'SQL logic error'],
+    [zhCN, 'durable_sqlite_failed', 'SQL logic error']
+  ] as const)('shows a local database failure without storage or provider advice', (catalog, i18nKey, detail) => {
+    const key = `error.${i18nKey}` as const
+    mocks.translations = new Map(Object.entries(catalog))
+    mocks.i18nKeys.add(key)
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'Error',
+          message: `Could not initialize the work session database at "/tmp/store.sqlite": ${detail}`,
+          cause: `Error: ${detail}`,
+          stack: null,
+          i18nKey
+        }}
+        message={message}
+      />
+    )
+    expect(screen.getAllByText(catalog[key])).toHaveLength(1)
+    expect(catalog[key]).not.toMatch(/disk space|folder permissions|磁盘空间|文件夹权限/i)
+    expect(screen.queryByText(catalog['error.durable_storage_failed'])).not.toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+    expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
+  })
+
   it('renders actionable Claude Code session-bus guidance without AI diagnosis', () => {
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
     mocks.actions = { diagnoseMessageError }
@@ -1206,6 +1235,33 @@ required service tier.`
     expect(screen.queryByText(/Diagnostic reference:/)).not.toBeInTheDocument()
   })
 
+  // Known NTSTATUS exits must be readable without opening details; unknown exits stay numeric.
+  it.each([
+    [3221225501, '3221225501 (STATUS_ILLEGAL_INSTRUCTION)'],
+    [-1073741795, '-1073741795 (STATUS_ILLEGAL_INSTRUCTION)'],
+    [12345, '12345']
+  ])('shows safe inline exit status for code %s', (code, expected) => {
+    mocks.translations.set('error.claude_code_exit.code', enUS['error.claude_code_exit.code'])
+    const error = {
+      name: 'ClaudeCodeProcessExitError',
+      message: 'Untrusted error details',
+      stack: null,
+      claudeCodeExitCategory: 'unknown',
+      diagnosticReference: 'inline-ref',
+      processExitCode: code,
+      processExitStatusName: 'UNTRUSTED_LABEL'
+    }
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(
+      screen.getByText(
+        enUS['error.claude_code_exit.code'].replace('{{code}}', expected).replace('{{reference}}', 'inline-ref')
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/UNTRUSTED_LABEL|Untrusted error details/)).toBeNull()
+    expect(error.processExitCode).toBe(code)
+  })
+
   it('does not treat an unknown exit category as a Claude Code diagnostic', async () => {
     const diagnoseMessageError = vi.fn().mockResolvedValue('diagnosed')
     mocks.actions = { diagnoseMessageError }
@@ -1405,8 +1461,8 @@ required service tier.`
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })
 
-  describe('DashScope Work errors', () => {
-    function renderRejection(detail: string) {
+  describe('DashScope errors', () => {
+    function renderRejection(detail: string, source: 'Work' | 'Chat' = 'Work') {
       mocks.actions = { navigateErrorTarget: vi.fn() }
       for (const key of [
         'error.diagnosis.content',
@@ -1417,17 +1473,25 @@ required service tier.`
       }
       mocks.translations.set('HTTP 400', enUS['error.http.400'])
       const model = { id: 'qwen4-max', name: 'Qwen4 Max', provider: 'dashscope' }
-      const rejection = `400: ${JSON.stringify({ message: detail, error: { message: detail, type: 'invalid_request_error', code: 'bad_request' } })}`
-      render(
-        <ErrorBlock
-          partId="message-1-part-0"
-          error={serializeError(new Error(rejection))}
-          message={{ ...message, model }}
-        />
-      )
+      const error = { message: detail, type: 'invalid_request_error', code: 'bad_request' }
+      const rejection =
+        source === 'Work'
+          ? new Error(`400: ${JSON.stringify({ message: detail, error })}`)
+          : new APICallError({
+              message: 'Bad Request',
+              url: 'https://provider.invalid',
+              requestBodyValues: {},
+              statusCode: 400,
+              responseBody: JSON.stringify({ error })
+            })
+      render(<ErrorBlock partId="message-1-part-0" error={serializeError(rejection)} message={{ ...message, model }} />)
     }
 
-    it('shows the moderation explanation and edit guidance without settings recovery', () => {
+    it.each([
+      ['Work', ''],
+      ['Work', '\r\n\r\ndata: [DONE]'],
+      ['Chat', '\r\n\r\ndata: [DONE]']
+    ] as const)('shows moderation guidance without settings recovery for %s with suffix %j', (source, suffix) => {
       const sentence = 'Input text data may contain inappropriate content.'
       const code = 'data_inspection_failed'
       const body = JSON.stringify({
@@ -1435,13 +1499,20 @@ required service tier.`
         id: 'chatcmpl-<redacted>'
       })
       const frame = `data: ${body}`
-      renderRejection(frame)
+      renderRejection(frame + suffix, source)
 
       expect(screen.getByText(enUS['error.diagnosis.content'])).toBeVisible()
       expect(screen.getByText(sentence)).toBeVisible()
       expect(screen.queryByText(enUS['error.diagnosis.bad_request'])).not.toBeInTheDocument()
       expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    })
+
+    it('keeps settings recovery for a non-moderation frame ending in DONE', () => {
+      renderRejection('data: {"error":{"message":"Invalid parameter: timeout"}}\r\n\r\ndata: [DONE]', 'Chat')
+
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
     })
 
     it('keeps settings recovery for an ordinary validation error', () => {
@@ -1634,6 +1705,33 @@ required service tier.`
     render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
     expect(screen.getByText(/Enable thinking or switch models.*reasoning_off_unsupported/)).toBeVisible()
     expect(screen.getByText(/this model cannot preserve/)).toBeVisible()
+  })
+
+  it('explains server tool configuration, keeps the rejection and opens provider settings', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    const detail = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+    const error = serializeError(
+      new APICallError({
+        message: detail,
+        statusCode: 400,
+        url: 'https://local.test/v1/chat/completions',
+        requestBodyValues: {},
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={error}
+        message={{ ...message, model: { id: 'custom::model', name: 'Model', provider: 'custom' } }}
+      />
+    )
+    expect(screen.getByText(/turn off “Tool”/i)).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=custom')
   })
 
   it('explains a disabled Chat Completions endpoint and opens the rejected model provider settings', async () => {
