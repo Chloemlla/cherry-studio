@@ -6,7 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 
-import { getAutomationsIndicator, SessionAutomationsList } from '../AgentRightPane/SessionAutomationsSection'
+import {
+  getAutomationsIndicator,
+  getAutomationsSummary,
+  SessionAutomationsList
+} from '../AgentRightPane/SessionAutomationsSection'
 import { TaskConversationStatus } from '../ScheduledTaskConversation'
 import { formatRunWhen } from '../ScheduledTaskRuns'
 
@@ -40,11 +44,87 @@ afterEach(() => {
 })
 
 describe('scheduled task conversation', () => {
+  const running = {
+    task: task('running-task', 'active', 'conv'),
+    run: { taskId: 'running-task', startedAt: minutesAgo(5) }
+  }
+  const queued = { task: task('queued-task', 'active', 'conv'), run: { taskId: 'queued-task', startedAt: null } }
+  // A spinning icon signals execution even when the label says the task is queued (#28682).
+  const spinner = 'svg[class*="animate-spin"]'
+
+  it('shows a queued task without a running label or spinner in the sidebar', () => {
+    render(<TaskConversationStatus bindings={[queued]} unread />)
+    const status = screen.getByTestId('scheduled-task-conversation-status')
+    expect(status).toHaveTextContent(i18next.t('scheduledTasks.conversation.queued'))
+    expect(status).not.toHaveTextContent(i18next.t('agent.tasks.runSummary.running'))
+    expect(status.querySelector(spinner)).toBeNull()
+    expect(within(status).getByRole('img', { name: i18next.t('message.tools.status.done') })).toBeVisible()
+  })
+
+  it('prioritizes running over queued and queued over the next scheduled run', () => {
+    const { rerender } = render(<TaskConversationStatus bindings={[queued, running]} />)
+    const status = screen.getByTestId('scheduled-task-conversation-status')
+    expect(status).toHaveTextContent(i18next.t('agent.tasks.runSummary.running'))
+    expect(status.querySelector(spinner)).toBeInTheDocument()
+    rerender(<TaskConversationStatus bindings={[{ task: task('idle', 'active', 'conv') }, queued]} />)
+    expect(status).toHaveTextContent(i18next.t('scheduledTasks.conversation.queued'))
+  })
+
+  it('counts only started runs as running in the Automations summary', () => {
+    const t = i18next.getFixedT('en-US')
+    expect(getAutomationsSummary([queued], [], t)).toBe('1 queued')
+    expect(getAutomationsSummary([queued, running], [], t)).toBe('1 running · 1 queued')
+    expect(getAutomationsSummary([running], [], t)).toBe('1 running')
+  })
+
+  it('keeps watch counts separate from queued tasks and falls back to the total when idle', () => {
+    const watch = {
+      id: 'sub-1',
+      scope: 'session',
+      agentId: 'agent',
+      sessionId: 'conv',
+      serverId: 'srv-1',
+      serverName: 'everything-e2e',
+      eventName: 'custom-event',
+      deliveryMode: 'push',
+      lifecycle: 'manual',
+      expiresAt: null,
+      debounceMs: 3000,
+      instruction: 'Alert on errors',
+      reuseSession: false,
+      permissionProfile: 'readonly_notify',
+      consecutiveAutoFires: 0,
+      status: 'active',
+      lastError: null,
+      lastFiredAt: null,
+      createdAt: NOW,
+      updatedAt: NOW
+    } as const
+    const t = i18next.getFixedT('en-US')
+    expect(getAutomationsSummary([queued], [watch], t)).toBe('1 queued · 1 watching')
+    expect(getAutomationsSummary([{ task: task('idle', 'active', 'conv') }], [{ ...watch, status: 'paused' }], t)).toBe(
+      '2'
+    )
+  })
+
+  it('shows a spinner in the expanded list only once execution starts', () => {
+    const { container, rerender } = render(<SessionAutomationsList scheduledTasks={[queued]} />)
+    expect(screen.getByText(i18next.t('scheduledTasks.conversation.queued'))).toBeVisible()
+    expect(container.querySelector(spinner)).toBeNull()
+    rerender(<SessionAutomationsList scheduledTasks={[running]} />)
+    expect(container.querySelector(spinner)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        `${i18next.t('agent.tasks.runSummary.running')} ${i18next.t('scheduledTasks.run.elapsed', { minutes: 5 })}`
+      )
+    ).toBeVisible()
+  })
+
   it('shows running duration, queued, paused, missed, completed, and next run states in Automations and opens the task on Manage', async () => {
     const onOpenTask = vi.fn()
     const bindings: TaskConversation[] = [
-      { task: task('running-task', 'active', 'conv'), run: { taskId: 'running-task', startedAt: minutesAgo(5) } },
-      { task: task('queued-task', 'active', 'conv'), run: { taskId: 'queued-task', startedAt: null } },
+      running,
+      queued,
       { task: task('paused-task', 'paused', 'conv') },
       { task: task('missed-task', 'missed', 'conv') },
       { task: task('done-task', 'completed', 'conv') },
@@ -73,11 +153,22 @@ describe('scheduled task conversation', () => {
     expect(onOpenTask).toHaveBeenCalledWith('paused-task')
   })
 
-  it('derives automations indicator severity from scheduled tasks and event watches', () => {
-    expect(getAutomationsIndicator([{ task: task('missed', 'missed', 'conv') }], [])).toBe('warning')
+  it('derives automations indicator severity across multiple bound tasks', () => {
     expect(
       getAutomationsIndicator(
-        [{ task: task('active', 'active', 'conv'), run: { taskId: 'active', startedAt: null } }],
+        [
+          { task: task('running', 'active', 'conv'), run: { taskId: 'running', startedAt: minutesAgo(1) } },
+          { task: task('missed', 'missed', 'conv') }
+        ],
+        []
+      )
+    ).toBe('warning')
+    expect(
+      getAutomationsIndicator(
+        [
+          { task: task('paused', 'paused', 'conv') },
+          { task: task('queued', 'active', 'conv'), run: { taskId: 'queued', startedAt: null } }
+        ],
         []
       )
     ).toBe('active')
@@ -93,7 +184,29 @@ describe('scheduled task conversation', () => {
       [{ task: task('daily', 'active', 'conv') }, formatRunWhen('2026-12-17T09:00:00Z', i18next.t)]
     ] as const
     for (const [binding, text] of cases) {
-      const { unmount } = render(<TaskConversationStatus binding={binding} />)
+      const { unmount } = render(<TaskConversationStatus bindings={[binding]} />)
+      expect(screen.getByTestId('scheduled-task-conversation-status')).toHaveTextContent(text)
+      unmount()
+    }
+  })
+
+  // Catches a row of several tasks showing a pause or a later run over the one that runs next.
+  it('ends the row of several tasks with a run in progress, then the soonest run, then a pause, then the end', () => {
+    const soon = { ...task('soon', 'active', 'conv'), nextRun: '2026-12-16T12:00:00Z' }
+    const cases = [
+      [[task('later', 'active', 'conv'), soon], formatRunWhen('2026-12-16T12:00:00Z', i18next.t)],
+      [
+        [task('paused', 'paused', 'conv'), task('later', 'active', 'conv')],
+        formatRunWhen('2026-12-17T09:00:00Z', i18next.t)
+      ],
+      [[task('ended', 'completed', 'conv'), task('paused', 'paused', 'conv')], i18next.t('agent.tasks.status.paused')],
+      [[soon, task('busy', 'paused', 'conv')], i18next.t('agent.tasks.runSummary.running'), 'busy']
+    ] as const
+    for (const [tasks, text, runningId] of cases) {
+      const bindings = tasks.map((item) =>
+        item.id === runningId ? { task: item, run: { taskId: item.id, startedAt: minutesAgo(1) } } : { task: item }
+      )
+      const { unmount } = render(<TaskConversationStatus bindings={bindings} />)
       expect(screen.getByTestId('scheduled-task-conversation-status')).toHaveTextContent(text)
       unmount()
     }
@@ -103,7 +216,7 @@ describe('scheduled task conversation', () => {
   it('keeps the unread dot beside a run in progress', () => {
     render(
       <TaskConversationStatus
-        binding={{ task: task('daily', 'active', 'conv'), run: { taskId: 'daily', startedAt: minutesAgo(1) } }}
+        bindings={[{ task: task('daily', 'active', 'conv'), run: { taskId: 'daily', startedAt: minutesAgo(1) } }]}
         unread
       />
     )

@@ -26,7 +26,7 @@ import { pluginCommandHost } from '@renderer/services/command'
 
 import { activateUiPlugin, type UiModule, type Activate } from './pluginActivation'
 import { parseUiManifest } from './pluginManifest'
-import { getBuiltinUiPlugins } from './registerBuiltinUiPlugins'
+import type { RendererWindowCommandOverrides } from './rendererPluginApi'
 import { projectUi, type UiRegistration, type RegisteredExtension, type PluginI18nChangeEvent } from './uiContributions'
 
 export type { RegisteredExtension, PluginI18nChangeEvent } from './uiContributions'
@@ -50,7 +50,14 @@ export class UiPluginRegistry {
   private readonly i18nListeners = new Set<(event: PluginI18nChangeEvent) => void>()
   private readonly revisions = new Map<string, { revision: number }>()
 
-  constructor(private readonly commands?: typeof pluginCommandHost) {}
+  constructor(
+    private readonly commands?: typeof pluginCommandHost,
+    private windowOverrides?: RendererWindowCommandOverrides
+  ) {}
+
+  setWindowOverrides(windowOverrides?: RendererWindowCommandOverrides): void {
+    this.windowOverrides = windowOverrides
+  }
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -133,7 +140,8 @@ export class UiPluginRegistry {
       () => {
         if (this.modules.get(module.id) === record) this.publish(module.id, record)
       },
-      generation
+      generation,
+      this.windowOverrides
     )
     try {
       this.publish(module.id, record)
@@ -182,8 +190,9 @@ export class UiPluginRegistry {
       id,
       installState,
       revision,
-      generation
-    }: { id: string; installState: string; revision?: number; generation?: number },
+      generation,
+      runtimeState
+    }: { id: string; installState: string; revision?: number; generation?: number; runtimeState?: string },
     initial = false
   ) {
     const previous = this.revisions.get(id)
@@ -195,7 +204,8 @@ export class UiPluginRegistry {
     const builtin = existing && 'setup' in existing.module
     try {
       if (builtin) {
-        if (!enabled) this.disablePlugin(id)
+        const active = enabled && runtimeState !== 'faulted' && runtimeState !== 'disposed'
+        if (!active) this.disablePlugin(id)
         else if (!existing.active || (generation !== undefined && existing.active.generation !== generation)) {
           this.activate(existing.module, generation)
         }
@@ -229,14 +239,18 @@ export function useUiPluginRegistrySnapshot(registry: UiPluginRegistry) {
 export const uiPluginRegistry = new UiPluginRegistry(pluginCommandHost)
 
 /** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId` and notifies UI listeners. */
-export function clearPluginUiPersistCache(pluginId: string, scope: 'cache' | 'data' = 'cache'): void {
+export function clearPluginUiPersistCache(
+  pluginId: string,
+  scope: 'cache' | 'data' = 'cache',
+  registry: UiPluginRegistry = uiPluginRegistry
+): void {
   cacheService.setPersist('plugin.ui_persist_cache', (prev) => {
     if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev
     const next = { ...prev }
     delete next[pluginId]
     return next
   })
-  uiPluginRegistry.notifyStorageCleared(pluginId, scope)
+  registry.notifyStorageCleared(pluginId, scope)
 }
 
 function unwrapBundle(loaded: PluginI18nBundle | { readonly default: PluginI18nBundle }): PluginI18nBundle {
@@ -350,19 +364,6 @@ export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance:
         removeAllBundles(pluginId)
       }
     }
-  }
-}
-
-let bootstrapped = false
-
-export function bootstrapBuiltinUiPlugins(): void {
-  if (bootstrapped) return
-  bootstrapped = true
-
-  attachPluginI18nBridge(uiPluginRegistry, i18n)
-
-  for (const mod of getBuiltinUiPlugins()) {
-    uiPluginRegistry.registerPlugin(mod, { enabled: false })
   }
 }
 

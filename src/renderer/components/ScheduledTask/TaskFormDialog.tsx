@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, CircleSlash, Folder } from 'lucide-react'
+import { Bot, ChevronDown, CircleSlash } from 'lucide-react'
 import {
   type ComponentType,
   type FC,
@@ -10,7 +10,7 @@ import {
   useRef,
   useState
 } from 'react'
-import { Trans, useTranslation } from 'react-i18next'
+import { useTranslation } from 'react-i18next'
 
 import {
   Alert,
@@ -49,6 +49,7 @@ import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import PromptEditorField from '@renderer/components/PromptEditorField'
 import { PromptPolishActions } from '@renderer/components/resourceCatalog/dialogs/components/PromptPolishActions'
 import type { AgentSelectorSingleIdProps } from '@renderer/components/resourceCatalog/selectors'
+import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
@@ -408,14 +409,13 @@ const TaskChannelSelector: FC<{
 
 const NEW_CONVERSATION = '__new__'
 
-/** The Agent's conversations a task can report to; ones another task uses are shown but cannot be chosen. */
+/** The Agent's conversations a task can report to, including ones other tasks report to. */
 const TaskConversationPicker: FC<{
   agentId: string | null
-  taskId?: string
   value: string | null
   disabled?: boolean
   onChange: (session: AgentSessionEntity | null) => void
-}> = ({ agentId, taskId, value, disabled, onChange }) => {
+}> = ({ agentId, value, disabled, onChange }) => {
   const { t } = useTranslation()
   // Another Agent's conversations cannot be bound, so none show while the chosen Agent's load.
   const { data: sessions } = useQuery('/agent-sessions', {
@@ -423,21 +423,6 @@ const TaskConversationPicker: FC<{
     enabled: !!agentId,
     swrOptions: { keepPreviousData: false }
   })
-  const { data: tasks } = useQuery('/agents/:agentId/tasks', {
-    params: { agentId: agentId ?? '' },
-    query: { limit: 500 },
-    enabled: !!agentId,
-    swrOptions: { keepPreviousData: false }
-  })
-  const usedBy = useMemo(
-    () =>
-      new Map(
-        (tasks?.items ?? []).flatMap((task) =>
-          task.id !== taskId && task.reuseSessionId ? [[task.reuseSessionId, task.name] as const] : []
-        )
-      ),
-    [taskId, tasks]
-  )
   const items = sessions?.items ?? []
 
   return (
@@ -452,23 +437,11 @@ const TaskConversationPicker: FC<{
       </SelectTrigger>
       <SelectContent className="max-h-[min(20rem,var(--radix-select-content-available-height))]">
         <SelectItem value={NEW_CONVERSATION}>{t('agent.tasks.runMode.conversation.new')}</SelectItem>
-        {items.map((session) => {
-          const owner = usedBy.get(session.id)
-          return (
-            <SelectItem key={session.id} value={session.id} disabled={!!owner}>
-              {session.name || t('common.unnamed')}
-              {owner && (
-                <span className="ml-3 text-muted-foreground">
-                  <Trans
-                    i18nKey="agent.tasks.runMode.conversation.usedBy"
-                    values={{ task: owner }}
-                    components={{ name: <strong className="mx-0.5 font-semibold" /> }}
-                  />
-                </span>
-              )}
-            </SelectItem>
-          )
-        })}
+        {items.map((session) => (
+          <SelectItem key={session.id} value={session.id}>
+            {session.name || t('common.unnamed')}
+          </SelectItem>
+        ))}
       </SelectContent>
     </Select>
   )
@@ -612,9 +585,11 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
   const boundToConversation = reuseSession && reuseSessionId !== null
   const isSystemWorkspace = workspaceId === null
   const selectedAgent = agents.find((agent) => agent.id === agentId)
+  const selectedWorkspace =
+    !isSystemWorkspace && workspaceId ? workspaces?.find((workspace) => workspace.id === workspaceId) : undefined
   const workspaceLabel = isSystemWorkspace
     ? t('agent.session.workspace_selector.no_project')
-    : (workspaces?.find((workspace) => workspace.id === workspaceId)?.name ?? workspaceId)
+    : (selectedWorkspace?.name ?? workspaceId)
   const trigger = useMemo(() => formStateToTrigger(schedule), [schedule])
   const unchangedExistingSchedule =
     props.task !== undefined &&
@@ -805,7 +780,11 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
                       size="sm"
                       disabled={saving || boundToConversation}
                       aria-label={t('agent.session.display.workdir')}>
-                      {isSystemWorkspace ? <CircleSlash size={14} /> : <Folder size={14} />}
+                      {isSystemWorkspace ? (
+                        <CircleSlash size={14} />
+                      ) : (
+                        <WorkspaceIcon icon={selectedWorkspace?.icon} size={14} />
+                      )}
                       <span>{workspaceLabel}</span>
                       <ChevronDown size={14} />
                     </Button>
@@ -831,7 +810,6 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
               conversationPicker={
                 <TaskConversationPicker
                   agentId={agentId}
-                  taskId={task?.id}
                   value={reuseSessionId}
                   disabled={saving}
                   onChange={(session) => {

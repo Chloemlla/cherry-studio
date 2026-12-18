@@ -180,7 +180,7 @@ describe('SessionItem', () => {
           <SessionItem
             session={session}
             sessionMenuActions={sessionMenuActions}
-            taskConversation={taskConversation}
+            taskConversations={[taskConversation]}
             onDelete={vi.fn()}
             onOpenRenameDialog={vi.fn()}
             onPress={vi.fn()}
@@ -520,5 +520,48 @@ describe('SessionItem', () => {
     expect(dispatchMouseEvent(textbox, 'auxclick', 1).defaultPrevented).toBe(false)
     expect(onOpenInNewTab).not.toHaveBeenCalled()
     expect(textbox).toBeInTheDocument()
+  })
+
+  it('shows the agent logo in the leading slot unless a channel icon is bound or agent icons are hidden', () => {
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+    const localAgent = {
+      localRuntime: {
+        enabled: true,
+        presetId: 'antigravity-acp',
+        args: [],
+        env: {},
+        providerId: 'local-agent:antigravity-acp'
+      }
+    }
+    const emojiAgent = { configuration: { avatar: '🤖' } }
+
+    const renderRow = (props: Partial<Parameters<typeof SessionItem>[0]> = {}) => (
+      <Provider items={[session]} selectedId={session.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={session}
+            sessionMenuActions={sessionMenuActions}
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+            {...props}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    const { rerender } = render(renderRow({ agent: localAgent, agentIconType: 'emoji' }))
+    const localIcon = screen.getByTestId('agent-session-agent-icon')
+    expect(localIcon.querySelector('[data-slot="cli-icon"]')).toBeInTheDocument()
+
+    rerender(renderRow({ agent: emojiAgent, agentIconType: 'emoji', reserveLeadingIconSlot: false }))
+    expect(screen.getByTestId('agent-session-agent-icon')).toHaveTextContent('🤖')
+
+    rerender(renderRow({ agent: localAgent, agentIconType: 'emoji', channelType: 'feishu' }))
+    expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
+    expect(screen.getByRole('option').querySelector('img')).toBeInTheDocument()
+
+    rerender(renderRow({ agent: localAgent, agentIconType: 'none' }))
+    expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
   })
 })
