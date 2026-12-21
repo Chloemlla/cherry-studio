@@ -633,6 +633,24 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it('lets the skill registries button wrap in narrow install windows and opens the registries', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onOpenSkillRegistries = vi.fn()
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onOpenSkillRegistries={onOpenSkillRegistries} />)
+
+    const button = screen.getByRole('button', { name: 'Browse skill registries' })
+    // #29423: jsdom cannot measure clipping at 200% zoom. Verify pixel bounds in Electron via CDP.
+    expect(button.closest('[data-slot="scroll-area-viewport"]')).not.toBeNull()
+    expect(button).toHaveClass('whitespace-normal', 'max-w-full', 'min-w-0', 'h-auto', 'min-h-8')
+    expect(button).not.toHaveClass('whitespace-nowrap')
+    expect(within(button).getByText('Browse skill registries')).toHaveClass('min-w-0')
+
+    await user.click(button)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(onOpenSkillRegistries).toHaveBeenCalledOnce()
+  })
+
   it('keeps Cancel and Preview outside the scrollable batch diagnostics for mcp.json', async () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
@@ -648,8 +666,9 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     await user.click(preview)
 
     const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
-    const [message, ...diagnostics] = error.textContent.split('\n')
-    expect(message).toContain(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+    const diagnostics = error.textContent.split('\n')
+    // Semantically invalid but parseable JSON reports only the per-server diagnostics, without format guidance.
+    expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
     expect(diagnostics.map((line) => line.split(':')[0])).toEqual(aliases.map((alias) => `mcpServers.${alias}`))
     expect(onHandoffMcpJson).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalledWith(false)

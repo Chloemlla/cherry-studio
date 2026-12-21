@@ -13,7 +13,7 @@ import {
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
-import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { BackgroundLabel, BackgroundShellContext } from '../../blocks/BackgroundShellContext'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
 import { extractEditPayloads, getEditLineStats } from '../model/fileEdits'
@@ -317,7 +317,7 @@ export function AgentToolCallCard({
   const background = shell && toolCallId && use(BackgroundShellContext).has(toolCallId)
   const statusIndicator =
     background && !hasError ? (
-      <span className="shrink-0 text-xs text-muted-foreground">{t('message.tools.agent_background')}</span>
+      <BackgroundLabel id={toolCallId}>{t('message.tools.agent_background')}</BackgroundLabel>
     ) : canonicalTool?.turnEnded ||
       (shell && isPlainRecord(output) && 'backgroundTaskId' in output && output.backgroundTaskId) ? (
       <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
@@ -329,14 +329,17 @@ export function AgentToolCallCard({
       <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
     ) : null
 
+  const isLiveStreaming = isStreaming && !canonicalTool?.turnEnded
+  const showPreview = !canonicalTool?.turnEnded && (isStreaming || phase === 'running' || (background && !hasError))
+
   return (
     <ToolRowFrame
       phase={phase}
       variant="agent"
-      className={shell ? 'rounded-lg bg-muted/50 px-3 py-1' : undefined}
-      preview={presentation.preview}
+      className={shell && showPreview ? 'rounded-lg bg-muted/50 px-3 py-1' : undefined}
+      preview={showPreview ? presentation.preview : undefined}
       chevron={canShowInlineDetails ? 'always' : 'none'}
-      isStreaming={isStreaming && !canonicalTool?.turnEnded}
+      isStreaming={isLiveStreaming}
       disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}
       defaultExpanded={
         presentation.key === AgentToolsType.ExitPlanMode || (isStreaming && toolName === AgentToolsType.Workflow)
@@ -345,7 +348,7 @@ export function AgentToolCallCard({
       errorText={hasError ? errorText : undefined}
       contentTestId={`collapse-content-${presentation.key}`}
       headerClassName={presentation.headerClassName}
-      bodyClassName={presentation.bodyClassName}
+      bodyClassName={shell && showPreview ? 'mt-0 rounded-none bg-transparent p-0' : presentation.bodyClassName}
       actions={combinedActions}
       interactiveHeader={presentation.interactiveHeader}
       headerLink={presentation.headerLink}
