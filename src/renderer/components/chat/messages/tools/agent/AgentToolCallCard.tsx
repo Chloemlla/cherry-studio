@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
+import { cn } from '@renderer/utils/style'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import {
@@ -193,6 +194,7 @@ export function AgentToolCallCard({
     canonicalTool?.kind === 'custom' && canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN
   const isQualifiedToMarkdown =
     toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME ||
+    toolName === buildRawMcpToolName('cherry-tools', TO_MARKDOWN_TOOL_NAME) ||
     toolName === buildRawMcpToolName('cherry_tools', TO_MARKDOWN_TOOL_NAME) ||
     toolName === `builtin_${TO_MARKDOWN_TOOL_NAME}`
   const isCherryToMarkdown = isCustomToMarkdown || isCherryToMarkdownTool || isQualifiedToMarkdown
@@ -291,15 +293,30 @@ export function AgentToolCallCard({
     hasMissingFallbackOutput || shouldShowHeaderErrorText(toolName, canonicalTool, Boolean(renderBody))
       ? (propErrorText ?? extractToolErrorText(output))
       : undefined
-  const canShowInlineDetails = showInlineDetails && Boolean(renderBody)
+  const { bodyInput } = presentation
+  const renderDetails = bodyInput
+    ? () => (
+        <div className="flex flex-col gap-2">
+          {bodyInput}
+          {renderBody?.()}
+        </div>
+      )
+    : renderBody
+  const canShowInlineDetails = showInlineDetails && Boolean(renderDetails || (hasError && errorText?.trim()))
   const trailing =
     presentation.key === AgentToolsType.Write && phase === 'done' && !canonicalTool?.turnEnded && !changes.length ? (
       <span className="text-xs text-muted-foreground">{t('agent.diff.baseline_missing')}</span>
     ) : (
       presentation.headerTrailing
     )
+  // Settled cards still refresh the terminal resource list when mounted.
   const shellExecutionAction = toolTaskId ? (
-    <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
+    <ShellExecutionActions
+      toolCallId={toolCallId}
+      toolTaskId={toolTaskId}
+      running={isStreaming}
+      hidden={phase !== 'running'}
+    />
   ) : null
   const hasMultipleActions = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean).length > 1
   const combinedActions =
@@ -348,7 +365,11 @@ export function AgentToolCallCard({
       errorText={hasError ? errorText : undefined}
       contentTestId={`collapse-content-${presentation.key}`}
       headerClassName={presentation.headerClassName}
-      bodyClassName={shell && showPreview ? 'mt-0 rounded-none bg-transparent p-0' : presentation.bodyClassName}
+      bodyClassName={cn(
+        presentation.bodyClassName,
+        shell && 'max-h-none overflow-visible',
+        shell && showPreview && 'mt-0 rounded-none bg-transparent p-0'
+      )}
       actions={combinedActions}
       interactiveHeader={presentation.interactiveHeader}
       headerLink={presentation.headerLink}
@@ -368,7 +389,7 @@ export function AgentToolCallCard({
           </div>
         </div>
       }
-      renderBody={canShowInlineDetails ? renderBody : undefined}
+      renderBody={canShowInlineDetails ? renderDetails : undefined}
     />
   )
 }
