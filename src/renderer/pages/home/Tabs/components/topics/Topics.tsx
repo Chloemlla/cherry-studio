@@ -2,7 +2,6 @@ import { Plus, Unlink } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
@@ -825,7 +824,9 @@ export function Topics({
             toast.error(message)
           }
         } else if (summaryError) {
-          toast.error(`${t('message.error.fetchTopicName')}: ${summaryError}`)
+          const title = t('message.error.fetchTopicName')
+          if (typeof summaryError === 'string') toast.error(`${title}: ${summaryError}`)
+          else toast.errorFromException(summaryError, { title })
         }
       } finally {
         if (didPersistRename) {
@@ -1363,18 +1364,16 @@ export function Topics({
               sidebarPinned={sidebarAssistantFavoriteIdSet.has(assistantGroupId)}
             />
           )}
-          <Tooltip title={t('chat.conversation.new')} delay={500}>
-            <ResourceList.GroupHeaderActionButton
-              data-ui="chat.topic-list.action.create"
-              type="button"
-              aria-label={t('chat.conversation.new')}
-              onClick={(event) => {
-                event.stopPropagation()
-                void onNewTopic?.({ assistantId: assistantGroupId })
-              }}>
-              <NewConversationIcon className="block" />
-            </ResourceList.GroupHeaderActionButton>
-          </Tooltip>
+          <ResourceList.GroupHeaderActionButton
+            data-ui="chat.topic-list.action.create"
+            type="button"
+            aria-label={t('chat.conversation.new')}
+            onClick={(event) => {
+              event.stopPropagation()
+              void onNewTopic?.({ assistantId: assistantGroupId })
+            }}>
+            <NewConversationIcon className="block" />
+          </ResourceList.GroupHeaderActionButton>
         </>
       )
     },

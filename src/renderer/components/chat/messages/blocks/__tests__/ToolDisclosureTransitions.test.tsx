@@ -100,7 +100,7 @@ const read = {
   output: 'data'
 } as CherryMessagePart
 
-it('groups annotated reads in projected history and keeps all files accessible', async () => {
+it('renders annotated reads directly in projected history without intent or secondary folding', async () => {
   const parts = [
     read,
     { ...read, toolCallId: 'other', input: { file_path: 'other.ts', intent: 'Compare versions' } }
@@ -109,9 +109,7 @@ it('groups annotated reads in projected history and keeps all files accessible',
   try {
     render(<ProjectionReaderProvider reader={reader}>{tree(parts, { live: false })}</ProjectionReaderProvider>)
     fireEvent.click(screen.getByTestId('completed-process-trigger'))
-    const trigger = screen.getByTestId('explore-tool-fold-trigger')
-    expect(trigger).toHaveAttribute('aria-expanded', 'false')
-    fireEvent.click(trigger)
+    expect(screen.queryByTestId('explore-tool-fold-trigger')).toBeNull()
     expect(await screen.findByText('test.ts', { selector: 'span' })).toBeVisible()
     expect(await screen.findByText('other.ts', { selector: 'span' })).toBeVisible()
     expect(screen.queryByText('Compare versions')).toBeNull()
@@ -149,7 +147,7 @@ it('keeps the terminal reading position and displayed output when a running comm
   await screen.findByText('pnpm test')
   fireEvent.click(trigger())
   expect(trigger()).toHaveAttribute('aria-expanded', 'true')
-  const viewport = () => row().querySelector<HTMLElement>('[data-stream-text] > div')!
+  const viewport = () => row().querySelector<HTMLElement>('[data-stream-text] [data-slot="scroll-area-viewport"]')!
   // Give both terminal mounts the same scroll range in jsdom.
   using height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
   height.mockReturnValue(240)
