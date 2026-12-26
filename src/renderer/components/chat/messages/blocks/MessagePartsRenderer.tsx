@@ -92,7 +92,7 @@ import {
   shouldAbsorbSubagentControlInStream,
   type ToolRenderItem
 } from '../tools/toolResponse'
-import type { MessageListItem } from '../types'
+import type { MessageListItem, OpenAgentToolFlowInput } from '../types'
 import { getMessageListPartId } from '../utils/messageListItem'
 import {
   EMPTY_LAYOUT,
@@ -158,7 +158,7 @@ const logger = loggerService.withContext('MessagePartsRenderer')
 
 // The same references array must convert to the same citation array identities
 // across renders: a fresh array here cascades into ChatMarkdown's components
-// map and forces Streamdown to re-render (and re-animate) every markdown block
+// map and forces the markdown renderer to re-render every markdown block
 // on each streaming tick.
 const referenceCitationsCache = new WeakMap<
   ContentReference[],
@@ -432,7 +432,7 @@ interface RenderGroupedEntryOptions {
   settleActiveTools?: boolean
   settleStreamingReasoning?: boolean
   waitingForInput?: boolean
-  openAgentToolFlow?: (input: { toolCallId: string; title?: string }) => void
+  openAgentToolFlow?: (input: OpenAgentToolFlowInput) => void
 }
 
 const EMPTY_CITATION_PROJECTIONS: ReadonlyMap<CherryMessagePart, ResolvedCitationMarkers> = new Map()
